@@ -264,9 +264,6 @@ describe('TrelloApi', () => {
         })
         .reply(
           200,
-          // undici 8 delivers the request body to the reply handler as the serialized
-          // multipart byte stream (undici 7 handed the matcher the in-memory FormData),
-          // so the body shape is asserted from the captured stream below.
           ({body}: {body?: unknown}) => {
             mockRequestBody = body
             return {id: 'attachment-1', name: 'fixture.txt'}
@@ -282,8 +279,18 @@ describe('TrelloApi', () => {
       expect(query.get('key')).to.equal(mockConfig.apiKey)
       expect(query.get('token')).to.equal(mockConfig.apiToken)
 
+      // The undici doing the dispatch decides the captured shape: Node ≤25's fetch hands
+      // over the serialized multipart byte stream, while Node ≥26's hands the in-memory
+      // FormData and serializes it only at the socket layer. Request's body extraction
+      // yields the same wire bytes for the form, so both runtimes decode identically.
+      const multipartBody: AsyncIterable<Uint8Array> =
+        mockRequestBody instanceof FormData
+          ? (new Request('https://api.trello.com/1/cards/card-1/attachments', {body: mockRequestBody, method: 'POST'})
+              .body as unknown as AsyncIterable<Uint8Array>)
+          : (mockRequestBody as AsyncIterable<Uint8Array>)
+
       const chunks: Buffer[] = []
-      for await (const chunk of mockRequestBody as AsyncIterable<Uint8Array>) {
+      for await (const chunk of multipartBody) {
         chunks.push(Buffer.from(chunk))
       }
 
